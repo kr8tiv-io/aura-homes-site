@@ -5,19 +5,26 @@ import Journeys from '../components/Journeys.astro';
 ---
 
 <BaseLayout title="Aura Homes">
-  <script slot="head" is:inline>
-    (() => {
-      const compact = window.matchMedia('(max-width: 1000px)').matches;
-      const wide = !compact && window.innerWidth * (window.devicePixelRatio || 1) > 1920;
-      const poster = document.createElement('link');
-      poster.id = 'cabin-poster';
-      poster.rel = 'preload';
-      poster.as = 'image';
-      poster.setAttribute('fetchpriority', 'high');
-      poster.href = wide ? '/film/cabin-poster-hi.webp' : '/film/cabin-dusk-1920-poster.webp';
-      document.head.appendChild(poster);
-    })();
-  </script>
+  <Fragment slot="head">
+    <link
+      id="cabin-poster"
+      rel="preload"
+      as="image"
+      href="/film/cabin-dusk-1920-poster.webp"
+      media="(max-width: 1000px)"
+      fetchpriority="high"
+    />
+    <script is:inline>
+      (() => {
+        const poster = document.getElementById('cabin-poster');
+        if (!poster || window.matchMedia(poster.media).matches) return;
+        if (window.innerWidth * (window.devicePixelRatio || 1) > 1920) {
+          poster.href = '/film/cabin-poster-hi.webp';
+        }
+        poster.removeAttribute('media');
+      })();
+    </script>
+  </Fragment>
   <main id="top">
     <canvas class="page-field" data-wash="room" aria-hidden="true"></canvas>
     <canvas class="field-light" data-field="room" aria-hidden="true"></canvas>
@@ -59,19 +66,17 @@ import Journeys from '../components/Journeys.astro';
               v.load();
             };
             inputs.forEach((type) => window.addEventListener(type, arm, { once: true, passive: true }));
-            if (!compact) {
-              // Let the first image decode before the film competes for the connection.
-              const firstFrame = new Image();
-              firstFrame.src = v.poster;
-              void firstFrame.decode().then(arm, arm);
-              return;
-            }
-            const later = () => {
-              if (window.requestIdleCallback) window.requestIdleCallback(arm, { timeout: 1200 });
-              else window.setTimeout(arm, 400);
+            const afterPoster = () => {
+              if (!compact) {
+                arm();
+                return;
+              }
+              // Let the poster paint, then warm the film independently of the page load.
+              requestAnimationFrame(() => requestAnimationFrame(arm));
             };
-            if (document.readyState === 'complete') later();
-            else window.addEventListener('load', later, { once: true });
+            const firstFrame = new Image();
+            firstFrame.src = v.poster;
+            void firstFrame.decode().then(afterPoster, afterPoster);
           })();
         </script>
         <noscript><img class="splash-film" src="/film/cabin-dusk-1920-poster.webp" alt="" /></noscript>
