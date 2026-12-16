@@ -1,5 +1,6 @@
 import { gsap, ScrollTrigger, prefersReducedMotion, holdPageMotion } from './motion';
-import { onQuality, qualityProfile, showStill } from '../three/quality';
+import { onQuality, qualityProfile } from '../three/quality';
+import { loadMeadowsNearView } from './meadow-loading';
 import { bindShots } from './shots';
 import { bindReels } from './reel';
 
@@ -10,10 +11,10 @@ export function bindJourneyMotion() {
   const field = document.querySelector<HTMLCanvasElement>('[data-field]');
   if (!field || field.dataset.journeyBound === 'yes') return;
   field.dataset.journeyBound = 'yes';
-  void startJourney();
+  startJourney(field);
 }
 
-async function startJourney() {
+function startJourney(field: HTMLCanvasElement) {
   const reduce = prefersReducedMotion();
   const mm = gsap.matchMedia();
   const meadows: SceneHandle[] = [];
@@ -23,43 +24,36 @@ async function startJourney() {
   const passageAt: number[] = [];
   const washAt: number[] = [];
   let fieldAt = 0;
+  let released = false;
+
+  loadMeadowsNearView((scenes) => {
+    meadows.push(...scenes);
+    meadows.forEach((meadow, index) => meadow.setProgress(passageAt[index] ?? 0));
+  });
 
   const ensureScenes = () => {
-    if (prefersReducedMotion()) {
-      document.querySelectorAll<HTMLCanvasElement>('[data-meadow]').forEach((canvas) => showStill(canvas));
-      return Promise.resolve();
-    }
-    if (qualityProfile().tier === 'off') return Promise.resolve();
-    if (scenesTask) return scenesTask;
+    if (released || scenesTask || prefersReducedMotion() || qualityProfile().tier === 'off') return;
     scenesTask = (async () => {
       const { whenPageSettled } = await import('../three/scene-scheduler');
       await whenPageSettled();
-      if (prefersReducedMotion() || qualityProfile().tier === 'off') return;
-      const [meadowMod, washMod, fieldMod] = await Promise.all([
-        import('./meadow'),
-        import('./wash'),
-        import('./field'),
-      ]);
-      if (meadows.length) return;
-      meadows.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-meadow]').map((canvas) => meadowMod.mountMeadow(canvas)));
+      if (released) return;
+      const [washMod, fieldMod] = await Promise.all([import('./wash'), import('./field')]);
+      if (released || prefersReducedMotion() || qualityProfile().tier === 'off') {
+        scenesTask = null;
+        return;
+      }
       washes.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-wash]').map((canvas) => washMod.mountWash(canvas)));
-      const fieldCanvas = document.querySelector<HTMLCanvasElement>('[data-field]');
-      fieldFx = fieldCanvas ? fieldMod.mountField(fieldCanvas) : null;
-      meadows.forEach((meadow, index) => {
-        if (passageAt[index] != null) meadow.setProgress(passageAt[index]);
-      });
+      fieldFx = fieldMod.mountField(field);
       washes.forEach((wash, index) => {
         if (washAt[index] != null) wash.setProgress(washAt[index]);
       });
       fieldFx?.setProgress(fieldAt);
     })();
-    return scenesTask;
+    void scenesTask.catch((error) => console.warn('Unable to load the field effects', error));
   };
 
-  void ensureScenes();
-  const stopQuality = onQuality(() => {
-    void ensureScenes();
-  });
+  ensureScenes();
+  const stopQuality = onQuality(ensureScenes);
 
   const ctx = gsap.context(() => {
     const stopShots = bindShots();
@@ -209,7 +203,6 @@ async function startJourney() {
 
   requestAnimationFrame(() => ScrollTrigger.refresh());
 
-  let released = false;
   const release = () => {
     if (released) return;
     released = true;
@@ -219,6 +212,7 @@ async function startJourney() {
     meadows.forEach((meadow) => meadow.destroy());
     washes.forEach((wash) => wash.destroy());
     fieldFx?.destroy();
+    delete field.dataset.journeyBound;
   };
   holdPageMotion(release);
 

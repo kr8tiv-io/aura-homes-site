@@ -3,7 +3,6 @@
   The governor drops a tier when frames stay slow and promotes when they stay
   easy, never more than one step above the tier we started from.
 */
-import { getGPUTier } from '@pmndrs/detect-gpu';
 import { prefersReducedMotion } from '../scripts/motion';
 
 export type QualityTier = 'off' | 'low' | 'medium' | 'high' | 'ultra';
@@ -210,15 +209,11 @@ function forcedOff(): boolean {
   return false;
 }
 
-function probeWebGL2(): boolean {
+function probeWebGL2(): WebGL2RenderingContext | null {
   try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return false;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return true;
+    return document.createElement('canvas').getContext('webgl2');
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -347,18 +342,44 @@ function syncStills() {
   });
 }
 
+let posterObserver: IntersectionObserver | null = null;
+const nearbyPosters = new WeakSet<HTMLElement>();
+
 export function showStill(canvas: HTMLElement) {
   const passage = canvas.closest('.passage');
   if (!(passage instanceof HTMLElement)) return;
   const poster = canvas.dataset.poster;
   passage.classList.remove('is-stage');
   passage.classList.add('is-still');
-  passage.style.backgroundImage = poster ? `url("${poster}")` : '';
+  if (!poster) return;
+  if (nearbyPosters.has(passage) || typeof IntersectionObserver === 'undefined') {
+    passage.style.backgroundImage = `url("${poster}")`;
+    return;
+  }
+
+  if (!posterObserver) {
+    posterObserver = new IntersectionObserver((entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
+        observer.unobserve(entry.target);
+        nearbyPosters.add(entry.target);
+        if (!entry.target.classList.contains('is-still')) continue;
+        const image = entry.target.querySelector<HTMLElement>('[data-meadow]')?.dataset.poster;
+        if (image) entry.target.style.backgroundImage = `url("${image}")`;
+      }
+    }, { rootMargin: '1000px 0px' });
+    document.addEventListener('astro:before-swap', () => {
+      posterObserver?.disconnect();
+      posterObserver = null;
+    }, { once: true });
+  }
+  posterObserver.observe(passage);
 }
 
 export function hideStill(canvas: HTMLElement) {
   const passage = canvas.closest('.passage');
   if (!(passage instanceof HTMLElement)) return;
+  posterObserver?.unobserve(passage);
   passage.classList.remove('is-still');
   passage.style.backgroundImage = '';
 }
@@ -375,22 +396,9 @@ function pickInitial(): QualityTier {
   return resolvedTier();
 }
 
-async function refineWithGpu() {
-  if (queryLocked || !webgl2ok || forcedOff()) {
-    startTier = tier;
-    startLocked = true;
-    return;
-  }
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2');
-  if (!gl) {
-    webgl2ok = false;
-    startTier = 'off';
-    startLocked = true;
-    applyTier('off', false);
-    return;
-  }
+async function refineWithGpu(gl: WebGL2RenderingContext) {
   try {
+    const { getGPUTier } = await import('@pmndrs/detect-gpu');
     const gpu = await getGPUTier({
       glContext: gl,
       benchmarksURL: '/gpu-benchmarks',
@@ -425,12 +433,16 @@ function onResize() {
 export function ensureQuality(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
-  webgl2ok = probeWebGL2();
+  const gl = probeWebGL2();
+  webgl2ok = gl !== null;
   const initial = pickInitial();
   startTier = initial;
   applyTier(initial, false);
-  if (!queryLocked && initial !== 'off') void refineWithGpu();
-  else startLocked = true;
+  if (gl && !queryLocked && initial !== 'off') void refineWithGpu(gl);
+  else {
+    startLocked = true;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
   window.addEventListener('resize', onResize, { passive: true });
 }
 

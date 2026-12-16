@@ -5,6 +5,19 @@ import Journeys from '../components/Journeys.astro';
 ---
 
 <BaseLayout title="Aura Homes">
+  <script slot="head" is:inline>
+    (() => {
+      const compact = window.matchMedia('(max-width: 1000px)').matches;
+      const wide = !compact && window.innerWidth * (window.devicePixelRatio || 1) > 1920;
+      const poster = document.createElement('link');
+      poster.id = 'cabin-poster';
+      poster.rel = 'preload';
+      poster.as = 'image';
+      poster.setAttribute('fetchpriority', 'high');
+      poster.href = wide ? '/film/cabin-poster-hi.webp' : '/film/cabin-dusk-1920-poster.webp';
+      document.head.appendChild(poster);
+    })();
+  </script>
   <main id="top">
     <canvas class="page-field" data-wash="room" aria-hidden="true"></canvas>
     <canvas class="field-light" data-field="room" aria-hidden="true"></canvas>
@@ -13,25 +26,24 @@ import Journeys from '../components/Journeys.astro';
         <video
           id="cabin-film"
           class="splash-film"
-          poster="/film/cabin-dusk-1920-poster.webp"
           muted
           playsinline
-          preload="metadata"
+          preload="none"
           disablepictureinpicture
           aria-label="Scroll-driven film of the dusk room"
         ></video>
         <script is:inline>
-          // Pick the hero size before anything loads. <source media> is not reliable on video.
-          // Phones get the 1280 H.264 film, and only after the page load, so the 1920/2560
-          // desktop files stay off the first paint. A finger scroll arms it sooner.
           (() => {
             const v = document.getElementById('cabin-film');
             if (!v || v.querySelector('source')) return;
             const compact = window.matchMedia('(max-width: 1000px)').matches;
-            const wide = !compact && window.innerWidth * (window.devicePixelRatio || 1) > 1920;
+            const poster = document.getElementById('cabin-poster');
+            v.poster = poster?.href || '/film/cabin-dusk-1920-poster.webp';
+            const wide = !compact && v.poster.endsWith('/cabin-poster-hi.webp');
             const base = compact ? '/film/cabin-dusk-1280' : wide ? '/film/cabin-dusk-2560' : '/film/cabin-dusk-1920';
-            if (wide) v.poster = '/film/cabin-poster-hi.webp';
+            const inputs = ['pointerdown', 'wheel', 'keydown', 'scroll'];
             const arm = () => {
+              inputs.forEach((type) => window.removeEventListener(type, arm));
               if (v.querySelector('source')) return;
               const add = (src, type) => {
                 const s = document.createElement('source');
@@ -46,27 +58,23 @@ import Journeys from '../components/Journeys.astro';
               v.preload = 'metadata';
               v.load();
             };
+            inputs.forEach((type) => window.addEventListener(type, arm, { once: true, passive: true }));
             if (!compact) {
-              arm();
+              // Let the first image decode before the film competes for the connection.
+              const firstFrame = new Image();
+              firstFrame.src = v.poster;
+              void firstFrame.decode().then(arm, arm);
               return;
             }
-            v.preload = 'none';
-            let armed = false;
-            const go = () => {
-              if (armed) return;
-              armed = true;
-              arm();
-            };
-            window.addEventListener('pointerdown', go, { once: true, passive: true });
-            window.addEventListener('wheel', go, { once: true, passive: true });
             const later = () => {
-              if (window.requestIdleCallback) window.requestIdleCallback(() => go(), { timeout: 1200 });
-              else window.setTimeout(go, 400);
+              if (window.requestIdleCallback) window.requestIdleCallback(arm, { timeout: 1200 });
+              else window.setTimeout(arm, 400);
             };
             if (document.readyState === 'complete') later();
             else window.addEventListener('load', later, { once: true });
           })();
         </script>
+        <noscript><img class="splash-film" src="/film/cabin-dusk-1920-poster.webp" alt="" /></noscript>
         <div class="splash-shade" aria-hidden="true"></div>
         <h1 class="splash-word">AURA</h1>
         <div class="splash-foot">
@@ -307,7 +315,7 @@ import Journeys from '../components/Journeys.astro';
         <li class="roadmap-stage">
           <p class="roadmap-when">Now</p>
           <figure class="roadmap-still">
-            <img src="/film/story-meadow-side.webp" alt="" width="1280" height="922" decoding="async" />
+            <img src="/film/story-meadow-side.webp" alt="" width="1280" height="922" loading="lazy" decoding="async" />
           </figure>
           <h2>Rooms that land.</h2>
           <p>Guest rooms, offices and stargazing suites, finished and furnished. Also Hot Take, the tub that travels, plus Hot Tub Time Machine, Cool Runnings and The Soak.</p>
@@ -315,7 +323,7 @@ import Journeys from '../components/Journeys.astro';
         <li class="roadmap-stage">
           <p class="roadmap-when">Next</p>
           <figure class="roadmap-still">
-            <img src="/film/farm-wall.webp" alt="" width="1600" height="1200" decoding="async" />
+            <img src="/film/farm-wall.webp" alt="" width="1600" height="1200" loading="lazy" decoding="async" />
           </figure>
           <h2>Rooms that grow.</h2>
           <p>Leaf Skywalker, an aeroponic grow room for salad that's never seen a grocery store, plus Aura H2O for water that tastes like it came from somewhere better.</p>
@@ -323,7 +331,7 @@ import Journeys from '../components/Journeys.astro';
         <li class="roadmap-stage">
           <p class="roadmap-when">Someday</p>
           <figure class="roadmap-still">
-            <img src="/film/resort-tower.webp" alt="" width="1600" height="1200" decoding="async" />
+            <img src="/film/resort-tower.webp" alt="" width="1600" height="1200" loading="lazy" decoding="async" />
           </figure>
           <h2>Rooms that shouldn't exist.</h2>
           <p>Floating rooms, houseboats, a hangar for a tiny plane and full Aura resorts. Limited editions, wildly unnecessary, absolutely happening.</p>
@@ -344,11 +352,12 @@ import Journeys from '../components/Journeys.astro';
   <script>
     import { gsap, ScrollTrigger, prefersReducedMotion, onPageLoad, holdPageMotion } from '../scripts/motion';
     import { bindFilmScrub } from '../scripts/film-scrub';
-    import { isPhoneClass, onQuality, qualityProfile, showStill } from '../three/quality';
+    import { isPhoneClass, onQuality, qualityProfile } from '../three/quality';
     import { bindShots } from '../scripts/shots';
     import { bindReels } from '../scripts/reel';
     import { bindIntroGlow } from '../scripts/intro-glow';
     import { bindHeadlineAssemble } from '../scripts/headline-assemble';
+    import { loadMeadowsNearView } from '../scripts/meadow-loading';
 
     onPageLoad(() => {
     void (async () => {
@@ -379,101 +388,43 @@ import Journeys from '../components/Journeys.astro';
     const washAt: number[] = [];
     let fieldAt = 0;
 
-    // The grass passage sits below the cabin film and the 150vh spacer.
-    // Waiting for it keeps the meadow chunks out of the first view on a phone.
-    const whenPassageNears = () => {
-      const nodes = document.querySelectorAll('[data-passage]');
-      if (!nodes.length || typeof IntersectionObserver === 'undefined') return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          observer.disconnect();
-          resolve();
-        };
-        // A phone waits until a passage is close, so the meadow chunks do not
-        // compete with the hero film. Desktop still starts a viewport early.
-        const margin = isPhoneClass() ? '30% 0px 30% 0px' : '100% 0px 100% 0px';
-        const observer = new IntersectionObserver(
-          (entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) done();
-          },
-          { root: null, rootMargin: margin, threshold: 0 },
-        );
-        nodes.forEach((node) => observer.observe(node));
-      });
-    };
+    loadMeadowsNearView((scenes) => {
+      meadows.push(...scenes);
+      meadows.forEach((meadow, index) => meadow.setProgress(passageAt[index] ?? 0));
+    });
 
     const ensureScenes = () => {
-      if (prefersReducedMotion()) {
-        document.querySelectorAll<HTMLCanvasElement>('[data-meadow]').forEach((canvas) => showStill(canvas));
-        return Promise.resolve();
-      }
-      if (qualityProfile().tier === 'off') return Promise.resolve();
-      if (scenesTask) return scenesTask;
-      // Desktop still imports after idle, and the splash refresh waits for that.
-      // A phone resolves this call immediately so the film pin is measured on
-      // the same turn as before, while the chunks wait until a passage nears.
-      const phone = isPhoneClass();
+      if (scenesTask || isPhoneClass() || prefersReducedMotion() || qualityProfile().tier === 'off') return;
+      // The shared stage cannot draw until the cabin sequence and spacer pass.
+      if (window.scrollY < window.innerHeight * 0.45) return;
       scenesTask = (async () => {
-        if (phone) await whenPassageNears();
-        if (prefersReducedMotion() || qualityProfile().tier === 'off') return;
-        const { whenPageSettled } = await import('../three/scene-scheduler');
-        await whenPageSettled();
-        if (prefersReducedMotion() || qualityProfile().tier === 'off') return;
-        // Phones keep the one shared meadow world. The full-page wash and field
-        // light stay on desktop so a phone is not drawing two extra views.
-        if (phone) {
-          const meadowMod = await import('../scripts/meadow');
-          if (meadows.length) return;
-          meadows.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-meadow]').map((canvas) => meadowMod.mountMeadow(canvas)));
-        } else {
-          const [meadowMod, washMod, fieldMod] = await Promise.all([
-            import('../scripts/meadow'),
-            import('../scripts/wash'),
-            import('../scripts/field'),
-          ]);
-          if (meadows.length) return;
-          meadows.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-meadow]').map((canvas) => meadowMod.mountMeadow(canvas)));
-          washes.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-wash]').map((canvas) => washMod.mountWash(canvas)));
-          const fieldCanvas = document.querySelector<HTMLCanvasElement>('[data-field]');
-          fieldFx = fieldCanvas ? fieldMod.mountField(fieldCanvas) : null;
+        const [washMod, fieldMod] = await Promise.all([import('../scripts/wash'), import('../scripts/field')]);
+        if (released || isPhoneClass() || prefersReducedMotion() || qualityProfile().tier === 'off') {
+          scenesTask = null;
+          return;
         }
-        meadows.forEach((meadow, index) => {
-          if (passageAt[index] != null) meadow.setProgress(passageAt[index]);
-        });
+        washes.push(...gsap.utils.toArray<HTMLCanvasElement>('[data-wash]').map((canvas) => washMod.mountWash(canvas)));
+        const fieldCanvas = document.querySelector<HTMLCanvasElement>('[data-field]');
+        fieldFx = fieldCanvas ? fieldMod.mountField(fieldCanvas) : null;
         washes.forEach((wash, index) => {
           if (washAt[index] != null) wash.setProgress(washAt[index]);
         });
         fieldFx?.setProgress(fieldAt);
+        window.removeEventListener('scroll', ensureScenes);
       })();
-      return phone ? Promise.resolve() : scenesTask;
+      void scenesTask.catch((error) => console.warn('Unable to load the field effects', error));
     };
 
-    // The splash and its scroll film bind right away. On a wide screen the meadow
-    // chunks wait until the page is idle, then each passage mounts as it approaches.
-    // On a phone the chunks themselves wait for that approach. Film scrub and
-    // passage pin math are unchanged.
-    void ensureScenes()
-      .then(() => {
-        if (reduce) {
-          meadows.forEach((meadow) => meadow.setProgress(0.45));
-          washes.forEach((wash) => wash.setProgress(0.25));
-          fieldFx?.setProgress(0.35);
-          return;
-        }
-        ScrollTrigger.refresh();
-        ScrollTrigger.getAll().forEach((st) => {
-          const anim = st.animation;
-          if (anim && st.progress >= 0.98) anim.progress(1);
-        });
-      })
-      .catch(() => {});
-    const stopQuality = onQuality(() => {
-      void ensureScenes();
-    });
-    holdPageMotion(stopQuality);
+    let released = false;
+    window.addEventListener('scroll', ensureScenes, { passive: true });
+    const stopQuality = onQuality(ensureScenes);
+    const stopScenes = () => {
+      released = true;
+      window.removeEventListener('scroll', ensureScenes);
+      stopQuality();
+    };
+    holdPageMotion(stopScenes);
+    ensureScenes();
 
     const ctx = gsap.context(() => {
       const stopShots = bindShots();
@@ -754,7 +705,7 @@ import Journeys from '../components/Journeys.astro';
     if (import.meta.hot) {
       import.meta.hot.dispose(() => {
         stopIntroGlow();
-        stopQuality();
+        stopScenes();
         ctx.revert();
         mm.revert();
         meadows.forEach((meadow) => meadow.destroy());

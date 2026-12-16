@@ -1,4 +1,3 @@
-import { getImage } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
 import meadowSide from '../assets/media/story-meadow-side.webp';
 import storyRoom from '../assets/media/story-room.webp';
@@ -96,12 +95,4 @@ export function still(src: string): ImageMetadata {
   const image = stills[src];
   if (!image) throw new Error(`No still for ${src}`);
   return image;
-}
-
-/** One resized WebP for a video poster. The poster attribute takes a single URL. */
-export async function posterSrc(src: string): Promise<string> {
-  const image = still(src);
-  const width = Math.min(1920, image.width);
-  const result = await getImage({ src: image, format: 'webp', width, quality: 68 });
-  return result.src;
 }

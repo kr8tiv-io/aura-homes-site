@@ -6,36 +6,10 @@
   the other is a soft-light layer above it.
 */
 import * as THREE from 'three';
-import {
-  BloomEffect,
-  EffectComposer,
-  EffectPass,
-  NoiseEffect,
-  RenderPass,
-  SMAAEffect,
-  ToneMappingEffect,
-  ToneMappingMode,
-  VignetteEffect,
-  type Pass,
-} from 'postprocessing';
-import { N8AOPostPass } from 'n8ao';
 import { configureRenderer, loadEnvironment, releaseEnvironment } from './loaders';
 import { displayDpr, ensureQuality, frameIntervalMs, hdriFor, noteFrame, onQuality, qualityProfile, setDebugStats, showStill } from './quality';
 import { prefersReducedMotion } from '../scripts/motion';
-import { TinySunFlareEffect } from './meadow-v1/flare';
-
-declare module 'n8ao' {
-  export class N8AOPostPass extends Pass {
-    constructor(scene: THREE.Scene, camera: THREE.Camera, width?: number, height?: number);
-    configuration: {
-      halfRes: boolean;
-      aoRadius: number;
-      intensity: number;
-      gammaCorrection: boolean;
-    };
-    setQualityMode(mode: 'Performance' | 'Low' | 'Medium' | 'High' | 'Ultra'): void;
-  }
-}
+import type { createSceneComposer, GodraysConstructor } from './stage-effects';
 
 export type StageTone = 'agx' | 'neutral';
 export type StageLayer = 'wash' | 'field' | 'scene';
@@ -51,6 +25,7 @@ export type StageView = {
   exposure?: number;
   tone?: StageTone;
   layer?: StageLayer;
+  createComposer?: typeof createSceneComposer;
   hdri?: string;
   /** Keep this exact HDRI. Quality will not swap 1k for 2k. */
   hdriPinned?: boolean;
@@ -70,8 +45,6 @@ export type StageView = {
   resume?: () => void;
 };
 
-type Composer = EffectComposer & { depthRenderTarget: THREE.WebGLRenderTarget | null };
-
 type Entry = {
   view: StageView;
   progress: number;
@@ -80,8 +53,7 @@ type Entry = {
   compileStarted: boolean;
   envReady: boolean;
   envAsked: boolean;
-  composer: EffectComposer | null;
-  toneEffect: ToneMappingEffect | null;
+  composer: ReturnType<typeof createSceneComposer> | null;
   pw: number;
   ph: number;
   dormant: boolean;
@@ -106,11 +78,7 @@ let sizeH = 0;
 let sizePr = 0;
 let approachObserver: IntersectionObserver | null = null;
 let viewportObserver: IntersectionObserver | null = null;
-let godraysCtor: (new (
-  light: THREE.DirectionalLight,
-  camera: THREE.PerspectiveCamera,
-  params?: { density?: number; maxDensity?: number; color?: THREE.Color; raymarchSteps?: number; gammaCorrection?: boolean; resolutionScale?: number },
-) => Pass) | null = null;
+let godraysCtor: GodraysConstructor | null = null;
 let godraysLoading = false;
 
 let quad: THREE.Mesh | null = null;
@@ -424,93 +392,6 @@ function ensureWashTarget() {
   return washTarget;
 }
 
-function fitComposer(composer: EffectComposer, width: number, height: number) {
-  composer.inputBuffer.setSize(width, height);
-  composer.outputBuffer.setSize(width, height);
-  (composer as Composer).depthRenderTarget?.setSize(width, height);
-  for (const pass of composer.passes) pass.setSize(width, height);
-}
-
-function makeComposer(entry: Entry): EffectComposer | null {
-  if (!renderer) return null;
-  const view = entry.view;
-  const camera = view.camera;
-  const composer = new EffectComposer(renderer, {
-    depthBuffer: true,
-    stencilBuffer: true,
-    // Half float so the evening sky and the sun disc reach AgX. An 8-bit buffer
-    // clamps that whole dome to white, and AgX then paints it one gray.
-    frameBufferType: THREE.HalfFloatType,
-  });
-  /* setSize would resize the shared canvas. Fit the buffers only. */
-  composer.autoRenderToScreen = false;
-
-  const profile = qualityProfile();
-  const tone = new ToneMappingEffect({
-    mode: view.tone === 'neutral' ? ToneMappingMode.NEUTRAL : ToneMappingMode.AGX,
-  });
-  const noise = new NoiseEffect({ premultiply: true });
-  noise.blendMode.opacity.value = 0.025;
-  const vignette = new VignetteEffect({ offset: 0.2, darkness: 0.25 });
-  const smaa = new SMAAEffect();
-  const effects = [tone, smaa, vignette, noise];
-  // Bloom is per view. A partial stage (the builder) does not ask for it.
-  // Turning it on from the tier alone leaves that scissored rect clear on
-  // SwiftShader, which is the headless stand-in for a desktop GPU.
-  if (profile.bloom && view.bloom) {
-    effects.unshift(
-      new BloomEffect({
-        mipmapBlur: true,
-        luminanceThreshold: view.bloom.threshold,
-        intensity: view.bloom.intensity,
-      }),
-    );
-  }
-  if (view.flare && profile.tier === 'high' && camera instanceof THREE.PerspectiveCamera && view.godrays) {
-    effects.push(new TinySunFlareEffect(view.godrays.position, camera));
-  }
-  const effect = new EffectPass(camera, ...effects);
-  effect.renderToScreen = true;
-
-  const renderPass = new RenderPass(view.scene, camera);
-  renderPass.renderToScreen = false;
-  composer.addPass(renderPass);
-
-  if (view.ao && profile.ao) {
-    const ao = new N8AOPostPass(view.scene, camera, 2, 2);
-    ao.configuration.gammaCorrection = false;
-    ao.setQualityMode('Performance');
-    ao.configuration.halfRes = profile.aoHalfRes;
-    ao.configuration.aoRadius = 1.5;
-    ao.configuration.intensity = 2.5;
-    ao.renderToScreen = false;
-    composer.addPass(ao);
-  }
-
-  if (
-    view.godrays &&
-    godraysCtor &&
-    (profile.tier === 'high' || profile.tier === 'ultra') &&
-    camera instanceof THREE.PerspectiveCamera
-  ) {
-    const rays = new godraysCtor(view.godrays, camera, {
-      density: 1 / 96,
-      maxDensity: 0.32,
-      color: new THREE.Color('#ffb56a'),
-      raymarchSteps: 36,
-      gammaCorrection: false,
-      resolutionScale: 0.5,
-    });
-    rays.renderToScreen = false;
-    composer.addPass(rays);
-  }
-
-  composer.addPass(effect);
-  entry.toneEffect = tone;
-  entry.composer = composer;
-  return composer;
-}
-
 function ensureGodrays(entry: Entry) {
   const tier = qualityProfile().tier;
   if (!entry.view.godrays || (tier !== 'high' && tier !== 'ultra') || godraysCtor || godraysLoading) return;
@@ -522,7 +403,6 @@ function ensureGodrays(entry: Entry) {
         if (!item.view.godrays || item.dead) continue;
         item.composer?.dispose();
         item.composer = null;
-        item.toneEffect = null;
         item.pw = 0;
         item.ph = 0;
       }
@@ -596,19 +476,17 @@ function paintField(entry: Entry, rect: DOMRect) {
 
 function paintScene(entry: Entry, rect: DOMRect, dt: number) {
   if (!renderer || !entry.ready || !entry.envReady) return;
-  const composer = entry.composer ?? makeComposer(entry);
+  const composer = entry.composer ??= entry.view.createComposer?.(renderer, entry.view, godraysCtor) ?? null;
   if (!composer) return;
   const pr = renderer.getPixelRatio();
   const w = Math.max(2, Math.floor(rect.width * pr));
   const h = Math.max(2, Math.floor(rect.height * pr));
   if (entry.pw !== w || entry.ph !== h) {
-    fitComposer(composer, w, h);
+    composer.fit(w, h);
     entry.pw = w;
     entry.ph = h;
   }
-  if (entry.toneEffect) {
-    entry.toneEffect.mode = entry.view.tone === 'neutral' ? ToneMappingMode.NEUTRAL : ToneMappingMode.AGX;
-  }
+  composer.setTone(entry.view.tone);
   const left = rect.left;
   const bottom = window.innerHeight - rect.bottom;
   renderer.setScissorTest(true);
@@ -743,7 +621,6 @@ function suspendEntry(entry: Entry) {
   entry.dormant = true;
   entry.composer?.dispose();
   entry.composer = null;
-  entry.toneEffect = null;
   entry.ready = false;
   entry.compileStarted = false;
   entry.envAsked = false;
@@ -841,7 +718,6 @@ export function registerView(view: StageView): { setProgress: (t: number) => voi
     envReady: !view.hdri,
     envAsked: false,
     composer: null,
-    toneEffect: null,
     pw: 0,
     ph: 0,
     dormant: false,
@@ -887,7 +763,6 @@ onQuality((profile) => {
   for (const entry of entries) {
     entry.composer?.dispose();
     entry.composer = null;
-    entry.toneEffect = null;
     entry.pw = 0;
     entry.ph = 0;
     if (!entry.baseHdri || entry.view.hdriPinned) continue;

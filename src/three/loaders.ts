@@ -4,29 +4,20 @@
   Call configureRenderer(renderer) before the first KTX2 model.
 */
 import * as THREE from 'three';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 const loadingManager = new THREE.LoadingManager();
 
-const dracoLoader = new DRACOLoader(loadingManager);
-dracoLoader.setDecoderPath('/decoders/draco/');
-
 const ktx2Loader = new KTX2Loader(loadingManager);
 ktx2Loader.setTranscoderPath('/decoders/basis/');
-
-const gltfLoader = new GLTFLoader(loadingManager);
-gltfLoader.setDRACOLoader(dracoLoader);
-gltfLoader.setKTX2Loader(ktx2Loader);
-gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
 /** RGBELoader is the old name. three now reads .hdr files with HDRLoader. */
 const hdrLoader = new HDRLoader(loadingManager);
 
 const modelCache = new Map<string, Promise<GLTF>>();
+let modelLoader: Promise<GLTFLoader> | undefined;
 const envCache = new Map<string, Promise<THREE.Texture>>();
 
 let pmrem: THREE.PMREMGenerator | null = null;
@@ -64,7 +55,13 @@ export function configureRenderer(renderer: THREE.WebGLRenderer): void {
 export function loadModel(url: string): Promise<GLTF> {
   const cached = modelCache.get(url);
   if (cached) return cached;
-  const pending = ktx2Ready.then(() => gltfLoader.loadAsync(url));
+  modelLoader ??= import('./model-loader')
+    .then(({ createModelLoader }) => createModelLoader(loadingManager, ktx2Loader))
+    .catch((error) => {
+      modelLoader = undefined;
+      throw error;
+    });
+  const pending = Promise.all([modelLoader, ktx2Ready]).then(([loader]) => loader.loadAsync(url));
   modelCache.set(url, pending);
   pending.catch(() => {
     if (modelCache.get(url) === pending) modelCache.delete(url);
@@ -102,4 +99,4 @@ export function releaseEnvironment(): void {
   pmremRenderer = null;
 }
 
-export { dracoLoader, gltfLoader, hdrLoader, ktx2Loader, loadingManager };
+export { hdrLoader, ktx2Loader, loadingManager };

@@ -5,6 +5,7 @@
 */
 import * as THREE from 'three';
 import { registerView, type StageTone } from '../stage';
+import { createSceneComposer } from '../stage-effects';
 import { hdrLoader, ktx2Loader, loadEnvironment, loadModel, whenKtx2 } from '../loaders';
 import { foliageScale, motionTime, onQuality, qualityProfile } from '../quality';
 import { surfaceFiles } from '../surface-diet';
@@ -1739,6 +1740,7 @@ export function mountMeadowWorld(view: HTMLElement, options: MeadowWorldOptions 
     element: view,
     scene,
     camera,
+    createComposer: createSceneComposer,
     ao: diet ? false : (options.ao ?? false),
     exposure: options.exposure ?? 1.02,
     tone: options.tone ?? 'agx',
