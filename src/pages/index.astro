@@ -45,6 +45,8 @@ import Journeys from '../components/Journeys.astro';
             if (!v || v.querySelector('source')) return;
             const compact = window.matchMedia('(max-width: 1000px)').matches;
             const poster = document.getElementById('cabin-poster');
+            // In-view lazy media can prepare the paused film without holding up window.load.
+            if (compact) v.setAttribute('loading', 'lazy');
             v.poster = poster?.href || '/film/cabin-dusk-1920-poster.webp';
             const wide = !compact && v.poster.endsWith('/cabin-poster-hi.webp');
             const base = compact ? '/film/cabin-dusk-1280' : wide ? '/film/cabin-dusk-2560' : '/film/cabin-dusk-1920';
@@ -65,18 +67,23 @@ import Journeys from '../components/Journeys.astro';
               v.preload = 'metadata';
               v.load();
             };
+            const connection = navigator.connection;
+            if (compact && !connection?.saveData && connection?.downlink >= 2) {
+              arm();
+              return;
+            }
             inputs.forEach((type) => window.addEventListener(type, arm, { once: true, passive: true }));
-            const afterPoster = () => {
-              if (!compact) {
-                arm();
-                return;
-              }
-              // Let the poster paint, then warm the film independently of the page load.
-              requestAnimationFrame(() => requestAnimationFrame(arm));
-            };
             const firstFrame = new Image();
+            if (compact) {
+              // Give the poster the connection first when bandwidth is limited or unknown.
+              firstFrame.onload = firstFrame.onerror = arm;
+            }
             firstFrame.src = v.poster;
-            void firstFrame.decode().then(afterPoster, afterPoster);
+            if (compact) {
+              if (firstFrame.complete) arm();
+            } else {
+              void firstFrame.decode().then(arm, arm);
+            }
           })();
         </script>
         <noscript><img class="splash-film" src="/film/cabin-dusk-1920-poster.webp" alt="" /></noscript>
