@@ -8,14 +8,20 @@ export function loadMeadowsNearView(onMount: (scenes: ReturnType<typeof mountMea
 
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let active = true;
-  let near = typeof IntersectionObserver === 'undefined';
+  let near = typeof IntersectionObserver === 'undefined' ? canvases[0] : undefined;
   let loading = false;
 
   const load = () => {
     if (!active || !near || loading || motion.matches || qualityProfile().tier === 'off') return;
     loading = true;
-    void import('./meadow')
-      .then(({ mountMeadow }) => {
+    const canvas = near;
+    const lighting = import('../three/passage-lighting').then(({ warmPassageLighting }) => {
+      if (active && !motion.matches && qualityProfile().tier !== 'off') {
+        holdPageMotion(warmPassageLighting(canvas));
+      }
+    });
+    void Promise.all([lighting, import('./meadow')])
+      .then(([, { mountMeadow }]) => {
         if (!active) return;
         if (motion.matches || qualityProfile().tier === 'off') {
           loading = false;
@@ -32,8 +38,19 @@ export function loadMeadowsNearView(onMount: (scenes: ReturnType<typeof mountMea
 
   const lookahead = Math.round(window.innerHeight * (isPhoneClass() ? 1.75 : 2.75));
   const observer = near ? null : new IntersectionObserver((entries, watcher) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return;
-    near = true;
+    const middle = window.innerHeight / 2;
+    let distance = Infinity;
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const box = entry.boundingClientRect;
+      const delta = Math.abs(box.top + box.height / 2 - middle);
+      if (delta >= distance) continue;
+      distance = delta;
+      near = entry.target instanceof HTMLCanvasElement
+        ? entry.target
+        : entry.target.querySelector<HTMLCanvasElement>('[data-meadow]') ?? undefined;
+    }
+    if (!near) return;
     watcher.disconnect();
     load();
   }, { rootMargin: `${lookahead}px 0px` });

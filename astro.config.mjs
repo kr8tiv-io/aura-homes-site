@@ -8,7 +8,7 @@ import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { customModelManifest } from './scripts/custom-model-manifest.mjs';
-import { preloadHomeModules } from './scripts/preload-home-modules.mjs';
+import { preloadPageModules } from './scripts/preload-page-modules.mjs';
 
 // SITE still overrides. A plain build uses the live origin.
 const site = process.env.SITE ?? 'https://aurahomes.fun';
@@ -42,7 +42,7 @@ export default defineConfig({
     sitemap({
       filter: (page) => !/\/(?:builder|api|dev)(?:\/|$)/.test(new URL(page).pathname),
     }),
-    preloadHomeModules(),
+    preloadPageModules(),
     omitDevUpload(),
   ],
   fonts: [

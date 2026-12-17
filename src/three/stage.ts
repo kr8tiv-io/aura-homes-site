@@ -61,6 +61,7 @@ type Entry = {
 };
 
 const LAYER_ORDER: StageLayer[] = ['wash', 'field', 'scene'];
+const frameBounds = new Map<Entry, DOMRect>();
 
 let canvas: HTMLCanvasElement | null = null;
 let renderer: THREE.WebGLRenderer | null = null;
@@ -134,7 +135,7 @@ function requestDraw() {
   });
 }
 
-function shouldRun(): boolean {
+function shouldRun(bounds?: Map<Entry, DOMRect>): boolean {
   if (!renderer || !canvas || document.hidden) return false;
   if (qualityProfile().tier === 'off') return false;
   const stageRect = canvas.getBoundingClientRect();
@@ -142,6 +143,7 @@ function shouldRun(): boolean {
   for (const entry of entries) {
     if (entry.dead || entry.dormant) continue;
     const rect = entry.view.element.getBoundingClientRect();
+    bounds?.set(entry, rect);
     if (!onScreen(rect)) continue;
     if (entry.view.draw && entry.view.draw() === false) continue;
     return true;
@@ -179,13 +181,19 @@ function syncLoop() {
 function onFrame(time: number) {
   const host = window as Window & { __auraFrames?: number };
   host.__auraFrames = (host.__auraFrames ?? 0) + 1;
-  if (!shouldRun()) {
+  frameBounds.clear();
+  if (!shouldRun(frameBounds)) {
+    frameBounds.clear();
     renderer?.setAnimationLoop(null);
     looping = false;
     clearStage();
     return;
   }
-  draw(time);
+  try {
+    draw(time, frameBounds);
+  } finally {
+    frameBounds.clear();
+  }
 }
 
 function onScroll() {
@@ -240,8 +248,7 @@ function resizeRenderer() {
   sizeW = w;
   sizeH = h;
   sizePr = pr;
-  renderer.setPixelRatio(pr);
-  renderer.setSize(w, h, false);
+  renderer.setDrawingBufferSize(w, h, pr);
 }
 
 function placeCanvas(node: HTMLCanvasElement) {
@@ -512,7 +519,7 @@ function paintScene(entry: Entry, rect: DOMRect, dt: number) {
   }
 }
 
-function draw(time: number) {
+function draw(time: number, bounds?: Map<Entry, DOMRect>) {
   if (!renderer || !booted) return;
   const interval = frameIntervalMs();
   if (interval > 0 && lastTime && time - lastTime < interval - 1) return;
@@ -535,7 +542,7 @@ function draw(time: number) {
   for (const layer of LAYER_ORDER) {
     for (const entry of entries) {
       if (entry.dead || entry.dormant || (entry.view.layer ?? 'scene') !== layer) continue;
-      const rect = entry.view.element.getBoundingClientRect();
+      const rect = bounds?.get(entry) ?? entry.view.element.getBoundingClientRect();
       const visible = onScreen(rect);
       const layerName = entry.view.layer ?? 'scene';
       if (layerName === 'scene' && !visible) continue;
@@ -724,6 +731,7 @@ export function registerView(view: StageView): { setProgress: (t: number) => voi
     baseHdri,
   };
   entries.push(entry);
+  if (view.godrays) ensureGodrays(entry);
   if (view.layer === 'wash' || view.layer === 'field') view.element.dataset.stageHost = 'on';
   ensureObservers();
   approachObserver?.observe(view.element);
@@ -746,7 +754,12 @@ export function registerView(view: StageView): { setProgress: (t: number) => voi
       entry.composer?.dispose();
       entry.composer = null;
       entries = entries.filter((item) => item !== entry);
-      if (!entries.some((item) => !item.dead)) disposeStage();
+      if (!entries.length) {
+        // Low tiers replace the previous passage in the same turn. Reuse its renderer.
+        queueMicrotask(() => {
+          if (!entries.length) disposeStage();
+        });
+      }
     },
   };
 }

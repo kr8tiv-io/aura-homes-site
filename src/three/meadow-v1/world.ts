@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { registerView, type StageTone } from '../stage';
 import { createSceneComposer } from '../stage-effects';
-import { hdrLoader, ktx2Loader, loadEnvironment, loadModel, whenKtx2 } from '../loaders';
+import { ktx2Loader, loadEnvironment, loadHdrTexture, loadModel, whenKtx2 } from '../loaders';
 import { foliageScale, motionTime, onQuality, qualityProfile } from '../quality';
 import { surfaceFiles } from '../surface-diet';
 import { phoneAssetDiet, tierAssets } from '../tier-assets';
@@ -1366,7 +1366,7 @@ export function mountMeadowWorld(view: HTMLElement, options: MeadowWorldOptions 
     dome.frustumCulled = false;
     dome.renderOrder = -22;
     scene.add(dome);
-    hdrLoader.load(asset(options.hdri), (tex) => {
+    void loadHdrTexture(asset(options.hdri)).then((tex) => {
       if (dead || generation !== built.generation) {
         tex.dispose();
         return;
@@ -1379,7 +1379,7 @@ export function mountMeadowWorld(view: HTMLElement, options: MeadowWorldOptions 
       mat.uniforms.uHdr.value = tex;
       built.textures.push(tex);
       scene.background = null;
-    });
+    }).catch(() => undefined);
   };
 
   const dressBackdrop = (generation: number) => {
@@ -1514,7 +1514,7 @@ export function mountMeadowWorld(view: HTMLElement, options: MeadowWorldOptions 
     dome.renderOrder = -20;
     scene.add(dome);
     const take = (url: string, key: 'uFrom' | 'uTo') => {
-      hdrLoader.load(asset(url), (tex) => {
+      void loadHdrTexture(asset(url)).then((tex) => {
         if (dead || generation !== built.generation) {
           tex.dispose();
           return;
@@ -1527,7 +1527,7 @@ export function mountMeadowWorld(view: HTMLElement, options: MeadowWorldOptions 
         mat.uniforms[key].value = tex;
         built.textures.push(tex);
         scene.background = null;
-      });
+      }).catch(() => undefined);
     };
     if (options.hdri) take(options.hdri, 'uFrom');
     if (options.hdriNight) take(options.hdriNight, 'uTo');

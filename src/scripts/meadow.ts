@@ -1,5 +1,7 @@
 import { holdPageMotion, prefersReducedMotion } from './motion';
 import { watchPassage } from '../three/scene-scheduler';
+import { warmTextureDecoder } from '../three/loaders';
+import { PASSAGE_HDR, sceneKey } from '../three/passage-lighting';
 import { onQuality, qualityProfile, showStill } from '../three/quality';
 import type { StageTone } from '../three/stage';
 import { FAR_SPLINE, GRASS_SPLINE, mountMeadowWorld } from '../three/meadow-v1/world';
@@ -17,22 +19,13 @@ import { createSnowfall, type Snowfall } from '../three/fx/snow';
 
 /** Scroll-driven passage worlds. The stage draws them. */
 
-type SceneKey = 'grass' | 'glass' | 'steam' | 'far' | 'snow' | 'slope';
-
-const KEYS: SceneKey[] = ['grass', 'glass', 'steam', 'far', 'snow', 'slope'];
-
-function sceneKey(canvas: HTMLCanvasElement): SceneKey {
-  const key = canvas.dataset.scene as SceneKey;
-  return KEYS.includes(key) ? key : 'grass';
-}
-
-const LOOK: Record<SceneKey, { exposure: number; tone: StageTone; hdri: string; env: number; ao: boolean }> = {
-  grass: { exposure: 1.06, tone: 'agx', hdri: '/hdri/evening_meadow_1k.hdr', env: 0.42, ao: false },
-  far: { exposure: 1, tone: 'agx', hdri: '/hdri/qwantani_dusk_2_puresky_1k.hdr', env: 0.55, ao: true },
-  slope: { exposure: 1.02, tone: 'agx', hdri: '/hdri/alps_field_1k.hdr', env: 0.7, ao: true },
-  snow: { exposure: 1.05, tone: 'agx', hdri: '/hdri/snowy_field_1k.hdr', env: 0.85, ao: true },
-  glass: { exposure: 1, tone: 'neutral', hdri: '/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr', env: 1, ao: true },
-  steam: { exposure: 1.08, tone: 'agx', hdri: '/hdri/qwantani_dusk_2_puresky_1k.hdr', env: 0.2, ao: true },
+const LOOK: Record<keyof typeof PASSAGE_HDR, { exposure: number; tone: StageTone; env: number; ao: boolean }> = {
+  grass: { exposure: 1.06, tone: 'agx', env: 0.42, ao: false },
+  far: { exposure: 1, tone: 'agx', env: 0.55, ao: true },
+  slope: { exposure: 1.02, tone: 'agx', env: 0.7, ao: true },
+  snow: { exposure: 1.05, tone: 'agx', env: 0.85, ao: true },
+  glass: { exposure: 1, tone: 'neutral', env: 1, ao: true },
+  steam: { exposure: 1.08, tone: 'agx', env: 0.2, ao: true },
 };
 
 /** Absolute heights. The camera closes on the frosted room, then the tub beside it. */
@@ -63,6 +56,8 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
   const key = sceneKey(canvas);
   canvas.dataset.sceneLive = key;
   const look = LOOK[key];
+  const hdri = PASSAGE_HDR[key];
+  warmTextureDecoder();
   const hand = (world: ReturnType<typeof mountMeadowWorld>, extra?: () => void) => {
     world.setProgress(readProgress());
     return {
@@ -86,7 +81,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
       grade: 'golden',
       exposure: look.exposure,
       tone: look.tone,
-      hdri: look.hdri,
+      hdri,
       hdriPinned: true,
       envIntensity: look.env,
       // The grass path never comes closer than ~5 m to the unit; a 0.75 m near
@@ -142,7 +137,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
       vista: true,
       exposure: look.exposure,
       tone: look.tone,
-      hdri: look.hdri,
+      hdri,
       hdriPinned: true,
       hdriNight: '/hdri/rogland_clear_night_1k.hdr',
       envIntensity: look.env,
@@ -184,7 +179,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
       density: 1,
       exposure: look.exposure,
       tone: look.tone,
-      hdri: look.hdri,
+      hdri,
       hdriPinned: true,
       envIntensity: look.env,
       ao: true,
@@ -214,7 +209,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
       density: 1,
       exposure: 1.02,
       tone: look.tone,
-      hdri: look.hdri,
+      hdri,
       hdriPinned: true,
       envIntensity: 0.72,
       ao: true,
@@ -255,7 +250,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
       clear: { x: 0, z: -7, r: 4.2 },
       exposure: look.exposure,
       tone: look.tone,
-      hdri: look.hdri,
+      hdri,
       hdriPinned: true,
       envIntensity: look.env,
       ao: true,
@@ -285,7 +280,7 @@ function mountMeadowNow(canvas: HTMLCanvasElement, readProgress: () => number) {
     ground: 'snow',
     exposure: look.exposure,
     tone: look.tone,
-    hdri: look.hdri,
+    hdri,
     hdriPinned: true,
     envIntensity: look.env,
     ao: true,

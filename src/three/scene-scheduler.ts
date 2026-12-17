@@ -59,6 +59,7 @@ type Slot = {
   live: PassageLive | null;
   wanted: boolean;
   loading: boolean;
+  disposeLoad?: () => void;
   generation: number;
 };
 
@@ -138,6 +139,7 @@ function showLoader(passage: HTMLElement, line: string) {
 function release(slot: Slot) {
   slot.generation += 1;
   slot.loading = false;
+  slot.disposeLoad?.();
   slot.live?.destroy();
   slot.live = null;
   delete slot.passage.dataset.stage;
@@ -184,22 +186,36 @@ function activate(slot: Slot) {
     return;
   }
   slot.live = live;
+  let timeout: number | undefined;
+  const closeProgress = () => {
+    stopProgress();
+    session.close();
+  };
+  const disposeLoad = () => {
+    window.clearTimeout(timeout);
+    slot.passage.removeEventListener('aura-stage-live', finish);
+    closeProgress();
+    slot.disposeLoad = undefined;
+  };
   const finish = () => {
     if (slot.generation !== generation) return;
     slot.loading = false;
     hideStill(slot.canvas);
-    stopProgress();
-    session.close();
+    disposeLoad();
     loader?.finish();
   };
+  slot.disposeLoad = disposeLoad;
   if (slot.passage.dataset.stage === 'live') finish();
-  else slot.passage.addEventListener('aura-stage-live', finish, { once: true });
-  window.setTimeout(() => {
-    if (slot.generation !== generation) return;
-    if (slot.passage.dataset.stage === 'live') return;
-    loader?.remove();
-    showStill(slot.canvas);
-  }, 90000);
+  else {
+    slot.passage.addEventListener('aura-stage-live', finish, { once: true });
+    timeout = window.setTimeout(() => {
+      if (slot.generation !== generation) return;
+      if (slot.passage.dataset.stage === 'live') return;
+      closeProgress();
+      loader?.remove();
+      showStill(slot.canvas);
+    }, 90000);
+  }
 }
 
 async function reconcile() {
@@ -304,6 +320,7 @@ export function watchPassage(canvas: HTMLCanvasElement, mount: () => PassageLive
     const index = slots.indexOf(slot);
     if (index >= 0) slots.splice(index, 1);
     slot.generation += 1;
+    slot.disposeLoad?.();
     slot.live?.destroy();
     slot.live = null;
     passage.querySelector('[data-passage-loader]')?.remove();
